@@ -1,0 +1,85 @@
+import os
+from flask import Flask, request, jsonify
+from google import genai
+from google.genai import types
+
+app = Flask(__name__)
+client = genai.Client()
+
+SYSTEM = ("You are a helpful assistant. Reply in the same language the user "
+          "writes in (Hindi, Hinglish or English). Keep answers clear and simple.")
+
+PAGE = """<!DOCTYPE html>
+<html lang="hi"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mera AI</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.5 system-ui,sans-serif;background:#f6f7fb;color:#1b1f2a;display:flex;justify-content:center}
+main{width:100%;max-width:720px;height:100%;display:flex;flex-direction:column;background:#fff}
+header{padding:16px 20px;border-bottom:1px solid #eceef6}
+h1{margin:0;font-size:1.15rem}
+#log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:85%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{align-self:flex-end;background:#3b4cca;color:#fff}
+.bot{align-self:flex-start;background:#eceef6}
+#bar{display:flex;gap:8px;padding:12px;border-top:1px solid #eceef6}
+#q{flex:1;min-width:0;font:inherit;border:1px solid #d5d8e6;border-radius:12px;padding:10px 14px}
+#go{font:inherit;font-weight:600;background:#3b4cca;color:#fff;border:0;border-radius:12px;padding:0 18px}
+#go:disabled{opacity:.5}
+</style></head>
+<body><main>
+<header><h1>Mera AI</h1></header>
+<div id="log"></div>
+<div id="bar"><input id="q" placeholder="Apna sawaal likho" autocomplete="off"><button id="go">Bhejo</button></div>
+</main>
+<script>
+const log=document.getElementById("log"),q=document.getElementById("q"),go=document.getElementById("go");
+let history=[];
+function add(t,w){const d=document.createElement("div");d.className="msg "+w;d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+async function send(){
+  const t=q.value.trim();if(!t)return;
+  q.value="";go.disabled=true;
+  add(t,"me");history.push({role:"user",content:t});
+  const w=add("Soch raha hu...","bot");
+  try{
+    const r=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:history})});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error);
+    w.textContent=d.reply;history.push({role:"assistant",content:d.reply});
+  }catch(e){w.textContent=e.message||"Dobara try karo.";history.pop()}
+  go.disabled=false;q.focus();
+}
+go.onclick=send;
+q.addEventListener("keydown",e=>{if(e.key==="Enter")send()});
+</script></body></html>"""
+
+@app.route("/")
+def home():
+    return PAGE
+
+@app.route("/chat", methods=["POST"])
+def chat():
+    msgs = request.json.get("messages", [])[-20:]
+    contents = [
+        types.Content(
+            role="model" if m["role"] == "assistant" else "user",
+            parts=[types.Part(text=m["content"])],
+        )
+        for m in msgs
+    ]
+    try:
+        r = client.models.generate_content(
+            model="gemini-flash-latest",
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM, max_output_tokens=1000
+            ),
+        )
+        return jsonify(reply=r.text)
+    except Exception:
+        return jsonify(error="Kuch galat hua. Thodi der baad dobara try karo."), 500
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
